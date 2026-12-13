@@ -1,0 +1,229 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs}
+\usepackage{geometry}
+\usepackage{hyperref}
+
+\geometry{margin=2.5cm}
+
+\DeclareMathOperator{\mediana}{mediana}
+
+\title{Formulação Matemática do Processamento de Sinais $\phi$-OTDR:\\
+Máximos Locais e Variações Percentuais com Normalização pela Média e Min-Max}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section{Discretização Espacial, Calibração Óptica e Tara Inicial}
+
+Considere uma sequência de $N_{\text{arq}}$ capturas ordenadas cronologicamente nos instantes $t_i$ ($i = 0, 1, \dots, N_{\text{arq}}-1$), adquiridas com passo espacial $\Delta L$ ao longo de uma fibra óptica. O trecho útil analisado entre $L_{\text{ini}}$ e $L_{\text{fim}}$ é delimitado pelos índices discretos:
+\begin{equation}
+    k_0 = \max\!\left(0,\; \left\lfloor \frac{L_{\text{ini}}}{\Delta L} \right\rfloor\right), \qquad
+    k_1 = \left\lfloor \frac{L_{\text{fim}}}{\Delta L} \right\rfloor, \qquad
+    K = k_1 - k_0,
+\end{equation}
+resultando no vetor de posições $L_k = (k_0 + k)\,\Delta L$ para $k = 0, 1, \dots, K-1$.
+
+Caso os dados brutos do conversor analógico-digital (ADC) em cada arquivo sejam bidimensionais com $M$ pulsos acumulados, realiza-se primeiro a média entre pulsos:
+\begin{equation}
+    x_{\text{ADC}}[i, k] = \frac{1}{M}\sum_{m=0}^{M-1} X_{\text{ADC}}[i, m, k].
+\end{equation}
+Em seguida, aplica-se a calibração linear para potência óptica (em $\mu\text{W}$):
+\begin{equation}
+    P_{\text{bruto}}[i, k] = A_{\text{cal}}\,x_{\text{ADC}}[i, k] + B_{\text{cal}}.
+\end{equation}
+
+Para referenciar a escala de potência ao nível inicial de fundo sem remover eventos globais subsequentes, define-se uma tara fixa a partir da zona morta $\mathcal{I}_{\text{piso}} = \left[\lfloor L_{\text{piso,ini}}/\Delta L \rfloor,\; \lfloor L_{\text{piso,fim}}/\Delta L \rfloor\right)$ medida exclusivamente na primeira captura ($i = 0$):
+\begin{equation}
+    P_{\text{tara}} = \mediana_{k \in \mathcal{I}_{\text{piso}}}\!\Big(P_{\text{bruto}}[0, k]\Big).
+\end{equation}
+O sinal útil não negativo em cada captura $i$ é então obtido por:
+\begin{equation}
+    P_{\text{útil}}[i, k] = \max\!\Big(0,\; P_{\text{bruto}}[i, k] - P_{\text{tara}}\Big).
+\end{equation}
+
+% ==============================================================================
+\section{Operadores de Normalização dos Vetores}
+
+A diferença fundamental entre os dois scripts reside no operador de normalização espacial $\mathcal{N}(\cdot)$, aplicado independentemente a cada vetor unidimensional $v = (v_0, v_1, \dots, v_{K-1}) \in \mathbb{R}^K$, com limiar de proteção numérica $\varepsilon = 10^{-12}$.
+
+\subsection{Script 1: Normalização pela Média}
+Calcula-se a intensidade média espacial sobre todos os $K$ índices do vetor:
+\begin{equation}
+    \mu(v) = \frac{1}{K}\sum_{k=0}^{K-1} v_k,
+\end{equation}
+e define-se o operador $\mathcal{N}_{\text{média}}$ como:
+\begin{equation}
+    \big[\mathcal{N}_{\text{média}}(v)\big]_k =
+    \begin{cases}
+        \dfrac{v_k}{\mu(v)}, & \text{se } |\mu(v)| \ge \varepsilon, \\[10pt]
+        0, & \text{se } |\mu(v)| < \varepsilon.
+    \end{cases}
+\end{equation}
+Essa transformação torna o sinal adimensional com média espacial unitária ($\frac{1}{K}\sum_k [\mathcal{N}_{\text{média}}(v)]_k = 1$), compensando variações globais multiplicativas de ganho ou potência do laser.
+
+\subsection{Script 2: Normalização Min-Max}
+Determinam-se os valores extremos espaciais do vetor:
+\begin{equation}
+    v_{\min} = \min_{0 \le k < K} v_k, \qquad
+    v_{\max} = \max_{0 \le k < K} v_k,
+\end{equation}
+e define-se o operador $\mathcal{N}_{\text{minmax}}$ como:
+\begin{equation}
+    \big[\mathcal{N}_{\text{minmax}}(v)\big]_k =
+    \begin{cases}
+        \dfrac{v_k - v_{\min}}{v_{\max} - v_{\min}}, & \text{se } v_{\max} - v_{\min} \ge \varepsilon, \\[10pt]
+        0, & \text{se } v_{\max} - v_{\min} < \varepsilon.
+    \end{cases}
+\end{equation}
+Essa transformação mapeia o traço no intervalo adimensional $[0, 1]$, descontando automaticamente deslocamentos aditivos de piso ($v_{\min}$) a cada captura, mas tornando a escala sensível à amplitude do maior pico espacial ($v_{\max}$).
+
+Em ambos os scripts, o traço normalizado de entrada para todas as etapas seguintes é dado por:
+\begin{equation}
+    S[i, \cdot] = \mathcal{N}\!\Big(P_{\text{útil}}[i, \cdot]\Big),
+\end{equation}
+onde $\mathcal{N} \in \{\mathcal{N}_{\text{média}},\, \mathcal{N}_{\text{minmax}}\}$.
+
+% ==============================================================================
+\section{Extração e Suavização dos Máximos Locais}
+
+Para destacar a crista dos máximos acima do decaimento local de fundo, calcula-se inicialmente uma média móvel espacial de largura efetiva $W_{\text{base}} = \min\!\big(150,\; \max(5, \lfloor K/4 \rfloor)\big)$:
+\begin{equation}
+    F[i, k] = \frac{1}{W_{\text{base}}}
+    \sum_{j = -\lfloor W_{\text{base}}/2 \rfloor}^{\lceil W_{\text{base}}/2 \rceil - 1}
+    \tilde{S}[i, k + j],
+\end{equation}
+em que $\tilde{S}$ indica a extensão do vetor nas extremidades por replicação de borda (\textit{edge padding}). O excesso positivo acima do fundo local define a altura dos picos:
+\begin{equation}
+    E[i, k] = \max\!\Big(0,\; S[i, k] - F[i, k]\Big).
+\end{equation}
+
+Paralelamente à versão sem suavização ($E[i, k]$), constrói-se uma versão com suavização temporal exponencial (EWMA) de parâmetro $\alpha_{\max} = 0{,}35$:
+\begin{equation}
+    E_{\text{suave}}[i, k] =
+    \begin{cases}
+        E[0, k], & i = 0, \\
+        (1 - \alpha_{\max})\,E_{\text{suave}}[i-1, k] + \alpha_{\max}\,E[i, k], & i \ge 1.
+    \end{cases}
+\end{equation}
+
+Para compressão espacial em $N_b = \lfloor K / B \rfloor$ colunas, com $B = \max(1, \lfloor K / 500 \rfloor)$ amostras por bloco, ambos os mapas de máximos são agregados pelo valor máximo de cada bloco ($b = 0, \dots, N_b - 1$):
+\begin{equation}
+    M_{\text{cru}}[i, b] = \max_{0 \le r < B} E[i, bB + r], \qquad
+    M_{\text{suave}}^{(0)}[i, b] = \max_{0 \le r < B} E_{\text{suave}}[i, bB + r].
+\end{equation}
+
+% ==============================================================================
+\section{Variações Percentuais em Janelas Deslizantes}
+
+Para reduzir o ruído de alta frequência antes da comparação temporal, aplica-se ao sinal normalizado $S[i, k]$ um filtro espacial de média móvel uniforme de largura $W_p = 8$ amostras (aproximadamente $1$ largura do pulso óptico de $100\text{ ns}$), via convolução discreta centralizada:
+\begin{equation}
+    T[i, k] = \frac{1}{W_p}\sum_{m=0}^{W_p-1} S\!\left[i,\; k + m - \left\lfloor \frac{W_p - 1}{2} \right\rfloor\right],
+\end{equation}
+com preenchimento nulo fora de $[0, K-1]$. Em seguida, aplica-se uma suavização temporal EWMA com fator $\alpha_{\text{suave}} = 0{,}25$:
+\begin{equation}
+    \bar{T}[i, k] =
+    \begin{cases}
+        T[0, k], & i = 0, \\
+        (1 - \alpha_{\text{suave}})\,\bar{T}[i-1, k] + \alpha_{\text{suave}}\,T[i, k], & i \ge 1.
+    \end{cases}
+\end{equation}
+
+Antes da comparação nas janelas deslizantes de duração $\Delta t \in \{10\text{ s},\; 300\text{ s}\}$, o traço suavizado atual é novamente normalizado pelo mesmo operador $\mathcal{N}$ do script:
+\begin{equation}
+    \hat{T}[i, \cdot] = \mathcal{N}\!\Big(\bar{T}[i, \cdot]\Big).
+\end{equation}
+Para cada janela $\Delta t$, uma fila FIFO seleciona o índice de referência $i_{\text{ref}}(\Delta t) \le i$ correspondente ao traço mais recente cuja diferença temporal satisfaça $t_i - t_{i_{\text{ref}}} \ge \Delta t$ (ou $i_{\text{ref}} = 0$ no período inicial em que $t_i - t_0 < \Delta t$). A referência da janela também passa por renormalização:
+\begin{equation}
+    \hat{T}_{\text{ref}}^{(\Delta t)}[i, \cdot] = \mathcal{N}\!\Big(\hat{T}\big[i_{\text{ref}}(\Delta t), \cdot\big]\Big).
+\end{equation}
+
+Para evitar divisões por zero em vales de interferência destrutiva ou regiões de baixa amplitude, calcula-se a envoltória média local do módulo da referência em janela $W_{\text{env}} = \min\!\big(150,\; \max(3, \lfloor K/4 \rfloor)\big)$ (com replicação de borda):
+\begin{equation}
+    \bar{R}^{(\Delta t)}[i, k] = \frac{1}{W_{\text{env}}}
+    \sum_{j = -\lfloor W_{\text{env}}/2 \rfloor}^{\lceil W_{\text{env}}/2 \rceil - 1}
+    \left|\tilde{\hat{T}}_{\text{ref}}^{(\Delta t)}[i, k + j]\right|,
+\end{equation}
+e define-se o denominador regularizado com piso de segurança $p_{\text{seg}} = \max(5\,\sigma_{\text{base}},\, 10^{-3})$:
+\begin{equation}
+    D^{(\Delta t)}[i, k] = \max\!\left(
+        \left|\hat{T}_{\text{ref}}^{(\Delta t)}[i, k]\right|,\;
+        0{,}25\,\bar{R}^{(\Delta t)}[i, k],\;
+        p_{\text{seg}}
+    \right).
+\end{equation}
+A variação percentual $k_{\%}^{(\Delta t)}$ em cada ponto da fibra é então calculada por:
+\begin{equation}
+    k_{\%}^{(\Delta t)}[i, k] = 100 \cdot
+    \frac{\left|\hat{T}[i, k] - \hat{T}_{\text{ref}}^{(\Delta t)}[i, k]\right|}{D^{(\Delta t)}[i, k]}.
+\end{equation}
+
+Por fim, o perfil de variações é resumido nos mesmos $N_b$ blocos espaciais pela média aritmética:
+\begin{equation}
+    V^{(\Delta t)}[i, b] = \frac{1}{B}\sum_{r=0}^{B-1} k_{\%}^{(\Delta t)}[i, bB + r].
+\end{equation}
+
+% ==============================================================================
+\section{Pós-Processamento para Visualização}
+
+\subsection{Decimação Temporal}
+Quando $N_{\text{arq}} > N_{\max}$ ($N_{\max} = 2000$), agrupa-se o eixo temporal em blocos de fator $f = \lceil N_{\text{arq}} / N_{\max} \rceil$, produzindo $N_t = \lfloor N_{\text{arq}} / f \rfloor$ linhas ($\tau = 0, \dots, N_t - 1$) com instante médio $\tilde{t}_\tau = \frac{1}{f}\sum_{r=0}^{f-1} t_{\tau f + r}$. Nos mapas de máximos preserva-se o pico temporal e nos mapas de variação calcula-se a média temporal:
+\begin{equation}
+    \tilde{M}[\tau, b] = \max_{0 \le r < f} M[\tau f + r, b], \qquad
+    \tilde{V}^{(\Delta t)}[\tau, b] = \frac{1}{f}\sum_{r=0}^{f-1} V^{(\Delta t)}[\tau f + r, b].
+\end{equation}
+
+\subsection{Filtro 2D Separável de Hann}
+Sobre o mapa reduzido $\tilde{M}_{\text{suave}}^{(0)}$ aplica-se um filtro 2D separável com núcleo derivado da janela de Hann (excluindo os extremos nulos). Para qualquer dimensão com tamanho de núcleo $k_d > 1$, os pesos normalizados são:
+\begin{equation}
+    h_j = \frac{1}{2}\left[1 - \cos\!\left(\frac{2\pi(j + 1)}{k_d + 1}\right)\right], \qquad
+    w_j = \frac{h_j}{\sum_{m=0}^{k_d - 1} h_m}, \qquad
+    j = 0, 1, \dots, k_d - 1.
+\end{equation}
+A filtragem ocorre primeiro no eixo temporal ($k_{\text{tempo}}$) e, se $k_{\text{dist}} > 1$, no eixo espacial ($k_{\text{dist}}$), utilizando replicação de borda:
+\begin{equation}
+    \tilde{M}_{\text{suave}}[\tau, b] =
+    \sum_{j=0}^{k_{\text{tempo}}-1} w_j^{(\text{t})}\,\tilde{M}_{\text{suave}}^{(0)}\!\left[\tau + j - \left\lfloor \frac{k_{\text{tempo}}}{2} \right\rfloor,\; b\right]
+    \quad (\text{para } k_{\text{dist}} = 1).
+\end{equation}
+No ajuste padrão ($k_{\text{tempo}} = 3$, $k_{\text{dist}} = 1$), o filtro atua apenas no tempo com pesos $w^{(\text{t})} = (0{,}25;\; 0{,}50;\; 0{,}25)$, preservando a nitidez espacial das estruturas verticais.
+
+\subsection{Escalas de Cor}
+Nos mapas de máximos locais, o limite inferior é fixado em $0$ e o limite superior é definido dinamicamente pelo percentil $98{,}5$ de cada matriz:
+\begin{equation}
+    v_{\max,\text{cru}} = P_{98{,}5}\!\big(\tilde{M}_{\text{cru}}\big), \qquad
+    v_{\max,\text{suave}} = P_{98{,}5}\!\big(\tilde{M}_{\text{suave}}\big).
+\end{equation}
+Nos mapas de variação percentual ($10\text{ s}$ e $5\text{ min}$), adota-se escala fixa em $[0\%,\, 60\%]$ com marcação de referência em $k_{\%} = 30\%$.
+
+% ==============================================================================
+\section{Resumo dos Parâmetros Padrão}
+
+\begin{table}[h!]
+\centering
+\caption{Parâmetros numéricos padrão comuns aos dois scripts.}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Símbolo / Variável} & \textbf{Valor Padrão} & \textbf{Descrição} \\
+\midrule
+$L_{\text{ini}},\, L_{\text{fim}}$ & $0{,}05\text{ km},\; 50{,}10\text{ km}$ & Trecho útil analisado da fibra \\
+$L_{\text{piso,ini}},\, L_{\text{piso,fim}}$ & $55\text{ km},\; 75\text{ km}$ & Zona morta usada para a tara inicial \\
+$W_p$ (\texttt{JANELA\_PULSO}) & $8$ amostras & Largura da média móvel casada ao pulso \\
+$W_{\text{base}},\, W_{\text{env}}$ & $150$ amostras & Janelas de fundo local e envoltória \\
+$\alpha_{\max},\, \alpha_{\text{suave}}$ & $0{,}35;\; 0{,}25$ & Fatores de suavização temporal (EWMA) \\
+$\Delta t_1,\, \Delta t_2$ & $10\text{ s},\; 300\text{ s}$ ($5\text{ min}$) & Janelas deslizantes de comparação \\
+$\sigma_{\text{base}},\, p_{\text{seg}}$ & $10^{-3};\; 5 \times 10^{-3}$ & Ruído base e piso do denominador \\
+$k_{\text{tempo}},\, k_{\text{dist}}$ & $3;\; 1$ & Larguras do filtro 2D de Hann \\
+$N_{\max}$ & $2000$ linhas & Limite temporal na decimação de plotagem \\
+$\varepsilon$ & $10^{-12}$ & Tolerância contra divisão por zero \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\end{document}
